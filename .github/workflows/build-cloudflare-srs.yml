@@ -1,0 +1,81 @@
+name: Build Cloudflare IP SRS
+
+on:
+  schedule:
+    - cron: "0 0 1 * *" 
+  workflow_dispatch: # 支持在 Actions 页面手动触发
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch Cloudflare IPs and generate JSON
+        run: |
+          set -euo pipefail
+          RESP=$(curl -fsSL https://api.cloudflare.com/client/v4/ips)
+
+          # 校验返回正常且非空，防止 API 异常时生成空规则集
+          echo "$RESP" | jq -e '.success == true and (.result.ipv4_cidrs | length > 0) and (.result.ipv6_cidrs | length > 0)' > /dev/null
+
+          # 排序去重后生成 sing-box 规则集源文件
+          echo "$RESP" | jq -S '{
+            version: 5,
+            rules: [
+              {
+                ip_cidr: ((.result.ipv4_cidrs + .result.ipv6_cidrs) | unique | sort)
+              }
+            ]
+          }' > cloudflare-ip.json
+
+          cat cloudflare-ip.json
+
+      - name: Check if IP list changed
+        id: check
+        run: |
+          if git ls-files --error-unmatch cloudflare-ip.json >/dev/null 2>&1 \
+             && git diff --quiet cloudflare-ip.json \
+             && [ -f cloudflare-ip.srs ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "IP 列表无变化，跳过编译。"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download sing-box and compile SRS
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # 动态获取最新稳定版 linux-amd64（精确匹配，排除 glibc 等变体）
+          DOWNLOAD_URL=$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/SagerNet/sing-box/releases/latest \
+            | jq -r '.assets[] | select(.name | test("^sing-box-[0-9.]+-linux-amd64\\.tar\\.gz$")) | .browser_download_url' \
+            | head -n1)
+
+          test -n "$DOWNLOAD_URL"
+          echo "Downloading: $DOWNLOAD_URL"
+
+          curl -fsSL "$DOWNLOAD_URL" -o sing-box.tar.gz
+          tar -xzf sing-box.tar.gz
+          SING_BOX_BIN=$(find . -maxdepth 2 -type f -name sing-box | head -n1)
+          chmod +x "$SING_BOX_BIN"
+
+          "$SING_BOX_BIN" rule-set compile --output cloudflare-ip.srs cloudflare-ip.json
+          rm -rf sing-box.tar.gz sing-box-*-linux-amd64
+
+      - name: Commit and push changes
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add cloudflare-ip.json cloudflare-ip.srs
+          git commit -m "chore: update cloudflare-ip ruleset ($(date -u +%Y-%m-%d))"
+          git push
