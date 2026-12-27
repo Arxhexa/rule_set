@@ -1,0 +1,16 @@
+{
+  "version": 5,
+  "rules": [
+    {
+      "domain_suffix": [
+        "steamcontent.com",
+        "steamusercontent.com",
+        "steamserver.net",
+        "scdn.co"
+      ],
+      "domain_keyword": [
+        "spotify"
+      ]
+    }
+  ]
+}
