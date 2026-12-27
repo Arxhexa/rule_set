@@ -1,0 +1,17 @@
+{
+  "version": 5,
+  "rules": [
+    {
+      "domain_suffix": [
+        "steampowered.com",
+        "steamcommunity.com",
+        "sagernet.org",
+        "jable.tv",
+        "mushroomtrack.com"
+      ]
+      "domain_keyword": [
+        "nexon"
+      ]
+    }
+  ]
+}
